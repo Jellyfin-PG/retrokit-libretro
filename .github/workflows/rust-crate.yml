@@ -1,0 +1,139 @@
+name: Build and publish Rust crate
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: '1.99.1'
+
+jobs:
+  native:
+    name: Native / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --component rustfmt,clippy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup override set $env:RUST_TOOLCHAIN
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo build --release --locked --workspace
+      - name: Read upstream ABI revision
+        if: runner.os == 'Windows'
+        id: abi
+        run: |
+          $revision = (Get-Content -Raw -LiteralPath PLAY-UPSTREAM.lock).Trim()
+          if ($revision -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid ABI revision' }
+          "revision=$revision" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Checkout the pinned C ABI reference
+        if: runner.os == 'Windows'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jpd002/Play-
+          ref: ${{ steps.abi.outputs.revision }}
+          path: .ci/play-upstream
+          persist-credentials: false
+      - name: Link and run independent native C ABI host
+        if: runner.os == 'Windows'
+        run: ./tests/Run-NativeAbiTest.ps1 .ci/play-upstream
+
+  package:
+    name: Verify and archive Cargo package
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check minimum supported Rust
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          cargo +1.88.0 check --locked --lib -p retrokit-libretro
+      - name: Build WebAssembly consumer
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup override set "$RUST_TOOLCHAIN"
+          cargo build --release --locked --workspace --target wasm32-unknown-unknown
+      - name: Compare the generated raw ABI with pinned C declarations
+        run: |
+          python3 tools/generate-raw.py --audit
+          python3 tools/check-raw-abi.py
+      - name: Build, unpack and verify package
+        run: |
+          cargo package --locked -p retrokit-libretro
+          cargo package --locked --list -p retrokit-libretro
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retrokit-libretro-crate
+          path: target/package/retrokit-libretro-*.crate
+          if-no-files-found: error
+
+  publish:
+    name: Publish to crates.io
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: crates-io
+    concurrency:
+      group: crates-io-retrokit-libretro
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release tag and source branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
+          python3 - <<'PY'
+          import os
+          import re
+          import tomllib
+
+          with open("Cargo.toml", "rb") as file:
+              version = tomllib.load(file)["package"]["version"]
+
+          tag = os.environ["RELEASE_TAG"]
+          if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) or tag != f"v{version}":
+              raise SystemExit(f"Expected release tag v{version}; got {tag}")
+          PY
+      - name: Install release toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup override set "$RUST_TOOLCHAIN"
+      - name: Publish the verified source revision
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::Configure CARGO_REGISTRY_TOKEN on the crates-io environment"
+            exit 1
+          fi
+          cargo publish --locked -p retrokit-libretro --registry crates-io

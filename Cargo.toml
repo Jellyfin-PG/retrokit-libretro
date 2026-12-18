@@ -1,0 +1,26 @@
+[package]
+name = "retrokit-libretro"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A reusable Rust core-side adapter for the libretro emulator ABI"
+license = "MIT"
+readme = "README.md"
+documentation = "https://docs.rs/retrokit-libretro"
+keywords = ["libretro", "retroarch", "emulation", "wasm"]
+categories = ["api-bindings", "emulators"]
+include = [
+    "/src/**",
+    "/README.md",
+    "/LICENSE",
+    "/PLAY-UPSTREAM.lock",
+    "/docs/**",
+    "/tools/generate-raw.py",
+    "/tools/check-raw-abi.py",
+    "/vendor/libretro/**",
+]
+publish = ["crates-io"]
+
+[workspace]
+members = ["test-core"]
+resolver = "3"

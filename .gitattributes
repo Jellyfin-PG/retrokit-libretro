@@ -1,0 +1,5 @@
+# Preserve the pinned header bytes across Git/Windows line-ending settings.
+/vendor/libretro/libretro.h -text
+/src/raw.rs text eol=lf
+/tools/generate-raw.py text eol=lf
+/tools/check-raw-abi.py text eol=lf
