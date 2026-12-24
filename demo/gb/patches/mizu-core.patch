@@ -67,10 +67,10 @@ index 17e1b1f..3bb4953 100644
  
  impl Cartridge {
 diff --git a/mizu-core/src/lib.rs b/mizu-core/src/lib.rs
-index ebee563..6b9903a 100644
+index ebee563..2c8c298 100644
 --- a/mizu-core/src/lib.rs
 +++ b/mizu-core/src/lib.rs
-@@ -156,6 +156,26 @@ impl GameBoy {
+@@ -156,6 +156,31 @@ impl GameBoy {
          Ok(Self { bus, cpu })
      }
  
@@ -94,10 +94,15 @@ index ebee563..6b9903a 100644
 +        self.bus.sram_mut()
 +    }
 +
++    /// Mutable view of high RAM (`0xFF80..=0xFFFE`, 127 bytes).
++    pub fn hram_mut(&mut self) -> &mut [u8] {
++        self.bus.hram_mut()
++    }
++
      /// Clocks the Gameboy clock for the duration of one PPU frame.
      ///
      /// This is good for timing emulation, you can call this function once
-@@ -220,16 +240,26 @@ impl GameBoy {
+@@ -220,16 +245,26 @@ impl GameBoy {
      /// Saves the whole current state of the emulator.
      pub fn save_state<W: Write>(&self, mut writer: W) -> Result<(), SaveError> {
          SAVE_STATE_MAGIC.save(&mut writer)?;
@@ -131,7 +136,7 @@ index ebee563..6b9903a 100644
  
          Ok(())
      }
-@@ -278,7 +308,14 @@ impl GameBoy {
+@@ -278,7 +313,14 @@ impl GameBoy {
                  } else if version != SAVE_STATE_VERSION {
                      return Err(SaveError::UnmatchedSaveErrorVersion(version));
                  } else {
@@ -148,10 +153,10 @@ index ebee563..6b9903a 100644
  
                  self.cpu.load(&mut second_stage_reader)?;
 diff --git a/mizu-core/src/memory.rs b/mizu-core/src/memory.rs
-index fd31496..f14e5df 100644
+index fd31496..16c7e5f 100644
 --- a/mizu-core/src/memory.rs
 +++ b/mizu-core/src/memory.rs
-@@ -338,6 +338,14 @@ impl Bus {
+@@ -338,6 +338,18 @@ impl Bus {
          self.serial_device = None;
      }
  
@@ -161,6 +166,10 @@ index fd31496..f14e5df 100644
 +
 +    pub fn sram_mut(&mut self) -> &mut [u8] {
 +        self.cartridge.sram_mut()
++    }
++
++    pub fn hram_mut(&mut self) -> &mut [u8] {
++        &mut self.hram
 +    }
 +
      pub fn elapsed_ppu_cycles(&mut self) -> u32 {

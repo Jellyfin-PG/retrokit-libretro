@@ -113,6 +113,7 @@ fn f32_to_i16(sample: f32) -> i16 {
 }
 
 impl Core for RetroKitGb {
+    const ACHIEVEMENT_SUPPORT: bool = true;
     const METADATA: Metadata = Metadata {
         name: c"RetroKit GB (Mizu)",
         version: c"0.1.0",
@@ -368,6 +369,23 @@ impl Core for RetroKitGb {
             && let Some(m) = MemoryMapping::linear(save, 0xA000)
         {
             maps.push(m);
+        }
+        if let Some(gb) = self.gb.as_mut() {
+            let hram = gb.0.hram_mut();
+            if let Some(ptr) = NonNull::new(hram.as_mut_ptr()) {
+                // SAFETY: `hram` lives inside `self.gb` at a fixed address until unload/reset.
+                let region = unsafe { MemoryRegion::from_raw_parts(ptr, hram.len()) };
+                maps.push(MemoryMapping {
+                    region,
+                    flags: 0,
+                    offset: 0,
+                    start: 0xFF80,
+                    select: 0,
+                    disconnect: 0,
+                    len: hram.len(),
+                    address_space: None,
+                });
+            }
         }
         maps
     }
