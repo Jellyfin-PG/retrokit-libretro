@@ -365,10 +365,21 @@ impl Core for RetroKitGb {
         {
             maps.push(m);
         }
-        if let Some(save) = self.memory(Memory::Save)
-            && let Some(m) = MemoryMapping::linear(save, 0xA000)
-        {
-            maps.push(m);
+        if let Some(save) = self.memory(Memory::Save) {
+            // Game Boy exposes cartridge SRAM through an 8 KiB window at 0xA000..=0xBFFF.
+            let mapped_len = save.len().min(0x2000);
+            if mapped_len > 0 {
+                maps.push(MemoryMapping {
+                    region: save,
+                    flags: 0,
+                    offset: 0,
+                    start: 0xA000,
+                    select: 0,
+                    disconnect: 0,
+                    len: mapped_len,
+                    address_space: None,
+                });
+            }
         }
         if let Some(gb) = self.gb.as_mut() {
             let hram = gb.0.hram_mut();
