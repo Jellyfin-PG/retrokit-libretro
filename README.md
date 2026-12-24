@@ -1,5 +1,11 @@
 # RetroKit Rust libretro
 
+[![Build and publish Rust crate](https://github.com/Jellyfin-PG/retrokit-libretro/actions/workflows/rust-crate.yml/badge.svg)](https://github.com/Jellyfin-PG/retrokit-libretro/actions/workflows/rust-crate.yml)
+[![Build GB WASM demo](https://github.com/Jellyfin-PG/retrokit-libretro/actions/workflows/gb-wasm-pages.yml/badge.svg)](https://github.com/Jellyfin-PG/retrokit-libretro/actions/workflows/gb-wasm-pages.yml)
+[![Crates.io](https://img.shields.io/crates/v/retrokit-libretro.svg)](https://crates.io/crates/retrokit-libretro)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Live Demo](https://img.shields.io/badge/demo-GitHub%20Pages-5eead4.svg)](https://jellyfin-pg.github.io/retrokit-libretro/)
+
 A dependency-free Rust library for writing libretro cores. Implement the emulator in Rust and use `export_core!` to expose the standard libretro ABI as a native dynamic library. The crate doesn't compile or link against RetroArch, and consuming it doesn't require a C compiler or a binding generator. RetroArch is one frontend that can load a finished core. You can call the same Rust backend directly in a test or application with no frontend installed.
 
 ## Use it in a Rust core
