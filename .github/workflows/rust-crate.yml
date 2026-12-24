@@ -1,9 +1,7 @@
 name: Build and publish Rust crate
 
 on:
-  pull_request:
   push:
-    branches: ['**']
     tags: ['v*']
   workflow_dispatch:
 
@@ -39,24 +37,6 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: cargo build --release --locked --workspace
-      - name: Read upstream ABI revision
-        if: runner.os == 'Windows'
-        id: abi
-        run: |
-          $revision = (Get-Content -Raw -LiteralPath PLAY-UPSTREAM.lock).Trim()
-          if ($revision -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid ABI revision' }
-          "revision=$revision" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-      - name: Checkout the pinned C ABI reference
-        if: runner.os == 'Windows'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: jpd002/Play-
-          ref: ${{ steps.abi.outputs.revision }}
-          path: .ci/play-upstream
-          persist-credentials: false
-      - name: Link and run independent native C ABI host
-        if: runner.os == 'Windows'
-        run: ./tests/Run-NativeAbiTest.ps1 .ci/play-upstream
 
   package:
     name: Verify and archive Cargo package

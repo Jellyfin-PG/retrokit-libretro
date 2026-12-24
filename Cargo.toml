@@ -13,7 +13,6 @@ include = [
     "/src/**",
     "/README.md",
     "/LICENSE",
-    "/PLAY-UPSTREAM.lock",
     "/docs/**",
     "/tools/generate-raw.py",
     "/tools/check-raw-abi.py",
