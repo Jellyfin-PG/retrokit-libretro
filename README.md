@@ -6,7 +6,16 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Live Demo](https://img.shields.io/badge/demo-GitHub%20Pages-5eead4.svg)](https://jellyfin-pg.github.io/retrokit-libretro/)
 
-A dependency-free Rust library for writing libretro cores. Implement the emulator in Rust and use `export_core!` to expose the standard libretro ABI as a native dynamic library. The crate doesn't compile or link against RetroArch, and consuming it doesn't require a C compiler or a binding generator. RetroArch is one frontend that can load a finished core. You can call the same Rust backend directly in a test or application with no frontend installed.
+A dependency-free Rust library for writing libretro cores. Implement the emulator in Rust and use `export_core!` to expose the standard libretro ABI as a native dynamic library or WebAssembly module. The crate doesn't compile or link against RetroArch, and consuming it doesn't require a C compiler or a binding generator. RetroArch is one frontend that can load a finished core. You can call the same Rust backend directly in a test or application with no frontend installed.
+
+## Live Demo (Game Boy / Mizu in WASM)
+
+Try the browser demo powered by `retrokit-libretro` + a pinned, patched build of [`mizu-core`](https://github.com/Amjad50/mizu):
+
+- **Demo:** https://jellyfin-pg.github.io/retrokit-libretro/
+- **Source:** [demo/gb/](demo/gb/) (built and deployed by [gb-wasm-pages.yml](.github/workflows/gb-wasm-pages.yml))
+
+Load any `.gb` or `.gbc` ROM to play and inspect the live libretro ABI negotiation (`retro_*` callbacks, options v2, input descriptors, memory maps, and `SET_SUPPORT_ACHIEVEMENTS`).
 
 ## Use it in a Rust core
 
@@ -52,10 +61,9 @@ cargo fmt --all --check
 cargo clippy --offline --locked --workspace --all-targets -- -D warnings
 cargo test --offline --locked --workspace
 cargo build --offline --locked --workspace --target wasm32-unknown-unknown
-./tests/Run-NativeAbiTest.ps1 PATH_TO_PLAY_CHECKOUT
 ./tests/Run-RetroArchSmoke.ps1 -RetroArch PATH_TO_PORTABLE_RETROARCH_EXE
 ~~~
 
-The C host command independently links the Rust test DLL from C using the exact Play! header listed in `PLAY-UPSTREAM.lock`. It covers option negotiation, input, rumble, cheats, disc and subsystem calls, save RAM, save states, and reentrant memory lookup. The test DLL needs no ROM or BIOS: a fixture is the five ASCII bytes `RKABI`. A portable RetroArch smoke test then verifies that the real frontend applies both values of a Rust-declared option, runs exactly 12 frames per launch and saves eight SRAM bytes.
+A portable RetroArch smoke test verifies that the real frontend applies both values of a Rust-declared option, runs exactly 12 frames per launch and saves eight SRAM bytes.
 
 [Build and publication instructions](docs/releasing.md) describe the GitHub Actions workflow and crates.io release.
