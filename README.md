@@ -1,7 +1,7 @@
 # RetroKit Rust libretro
 
-[![Build and publish Rust crate](https://github.com/Jellyfin-PG/retrokit-libretro/actions/workflows/rust-crate.yml/badge.svg)](https://github.com/Jellyfin-PG/retrokit-libretro/actions/workflows/rust-crate.yml)
-[![Build GB WASM demo](https://github.com/Jellyfin-PG/retrokit-libretro/actions/workflows/gb-wasm-pages.yml/badge.svg)](https://github.com/Jellyfin-PG/retrokit-libretro/actions/workflows/gb-wasm-pages.yml)
+[![Rust Crate Build](https://github.com/Jellyfin-PG/retrokit-libretro/actions/workflows/rust-crate.yml/badge.svg)](https://github.com/Jellyfin-PG/retrokit-libretro/actions/workflows/rust-crate.yml)
+[![WASM Demo Build](https://github.com/Jellyfin-PG/retrokit-libretro/actions/workflows/gb-wasm-pages.yml/badge.svg)](https://github.com/Jellyfin-PG/retrokit-libretro/actions/workflows/gb-wasm-pages.yml)
 [![Crates.io](https://img.shields.io/crates/v/retrokit-libretro.svg)](https://crates.io/crates/retrokit-libretro)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Live Demo](https://img.shields.io/badge/demo-GitHub%20Pages-5eead4.svg)](https://jellyfin-pg.github.io/retrokit-libretro/)
