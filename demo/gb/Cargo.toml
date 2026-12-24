@@ -1,0 +1,16 @@
+[package]
+name = "retrokit-gb"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Game Boy (DMG/GBC) libretro core demo wrapping mizu-core via retrokit-libretro"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+retrokit-libretro = { path = "../.." }
+mizu-core = { path = "vendor/mizu/mizu-core" }

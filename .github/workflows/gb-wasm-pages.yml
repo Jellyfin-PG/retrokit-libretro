@@ -1,0 +1,117 @@
+name: Build GB WASM demo for GitHub Pages
+
+on:
+  push:
+    branches-ignore:
+      - gh-pages
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'demo/gb/**'
+      - '.github/workflows/gb-wasm-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: '1.99.1'
+
+jobs:
+  build:
+    name: Build patched Mizu + retrokit-libretro WASM
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read pinned Mizu revision
+        id: mizu
+        shell: bash
+        run: |
+          revision="$(tr -d '[:space:]' < demo/gb/MIZU-UPSTREAM.lock)"
+          if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid Mizu commit SHA: $revision"
+            exit 1
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned Mizu source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Amjad50/mizu
+          ref: ${{ steps.mizu.outputs.revision }}
+          path: demo/gb/vendor/mizu
+          persist-credentials: false
+
+      - name: Apply Mizu patch
+        shell: bash
+        run: |
+          patch_file="$PWD/demo/gb/patches/mizu-core.patch"
+          git -C demo/gb/vendor/mizu apply --check "$patch_file"
+          git -C demo/gb/vendor/mizu apply "$patch_file"
+
+      - name: Install Rust WASM toolchain
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup override set "$RUST_TOOLCHAIN"
+
+      - name: Build retrokit-gb WASM module
+        shell: bash
+        run: |
+          cargo build --manifest-path demo/gb/Cargo.toml --release --target wasm32-unknown-unknown
+
+      - name: Stage GitHub Pages site
+        shell: bash
+        run: |
+          mkdir -p pages-dist
+          cp demo/gb/web/index.html pages-dist/index.html
+          cp demo/gb/target/wasm32-unknown-unknown/release/retrokit_gb.wasm pages-dist/retrokit_gb.wasm
+          touch pages-dist/.nojekyll
+
+      - name: Upload Pages artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gb-wasm-pages
+          path: pages-dist
+          if-no-files-found: error
+
+  publish-gh-pages:
+    name: Publish to gh-pages branch
+    if: (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch) || github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: gh-pages-gb-wasm
+      cancel-in-progress: false
+    steps:
+      - name: Download staged Pages files
+        uses: actions/download-artifact@v4
+        with:
+          name: gb-wasm-pages
+          path: pages-dist
+
+      - name: Push to gh-pages branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SRC_SHA: ${{ github.sha }}
+        run: |
+          cd pages-dist
+          git init -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Deploy GB WASM demo from ${SRC_SHA:0:7}"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          git push --force origin gh-pages

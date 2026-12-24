@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RetroKit Libretro — GB WASM Demo</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #111317;
+      --panel: #1a1e25;
+      --panel-alt: #13171d;
+      --border: #2c3340;
+      --text: #e6ebf2;
+      --muted: #8c96a6;
+      --accent: #5eead4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+      padding: 20px;
+    }
+    .app {
+      width: min(760px, 100%);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    h1 { font-size: 1.05rem; margin: 0; letter-spacing: 0.02em; }
+    #status { font-size: 0.85rem; color: var(--muted); }
+    .screen-wrap {
+      position: relative;
+      display: grid;
+      place-items: center;
+      background: #07080a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      aspect-ratio: 160 / 144;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      display: block;
+    }
+    .drop-hint {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      color: var(--muted);
+      font-size: 0.95rem;
+      pointer-events: none;
+      text-align: center;
+      padding: 16px;
+    }
+    .screen-wrap.loaded .drop-hint { display: none; }
+    .screen-wrap.dragover { outline: 2px dashed var(--accent); outline-offset: -4px; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    button, label.btn, select {
+      background: #232934;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    button:hover, label.btn:hover, select:hover { border-color: var(--accent); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    input[type="file"] { display: none; }
+    .keys {
+      font-size: 0.8rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    kbd {
+      background: #0e1116;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-family: ui-monospace, monospace;
+      color: var(--text);
+    }
+    .abi-panel {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.78rem;
+    }
+    .abi-panel h2 {
+      font-size: 0.78rem;
+      margin: 0 0 8px 0;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .abi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+      gap: 6px 12px;
+      font-family: ui-monospace, monospace;
+    }
+    .abi-item span { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header>
+      <h1>RetroKit Libretro — GB (Mizu) WASM Demo</h1>
+      <span id="status">Loading WASM…</span>
+    </header>
+
+    <div class="screen-wrap" id="dropZone">
+      <canvas id="screen" width="160" height="144"></canvas>
+      <div class="drop-hint">Drop a <strong>.gb</strong> / <strong>.gbc</strong> ROM here or click “Load ROM”</div>
+    </div>
+
+    <div class="controls">
+      <label class="btn">
+        Load ROM
+        <input type="file" id="romInput" accept=".gb,.gbc">
+      </label>
+      <select id="modeSelect" title="Core option: retrokit_gb_mode">
+        <option value="1" selected>DMG</option>
+        <option value="0">CGB</option>
+      </select>
+      <button id="pauseBtn" disabled>Pause</button>
+      <button id="resetBtn" disabled>Reset</button>
+      <button id="saveBtn" disabled>Save State</button>
+      <button id="loadBtn" disabled>Load State</button>
+      <button id="muteBtn">Audio: On</button>
+    </div>
+
+    <div class="keys">
+      Controls: <kbd>Arrows</kbd> D-Pad · <kbd>Z</kbd> B · <kbd>X</kbd> A ·
+      <kbd>Enter</kbd> Start · <kbd>Shift</kbd> Select
+    </div>
+
+    <section class="abi-panel">
+      <h2>Live Libretro ABI (via exported retro_* symbols)</h2>
+      <div class="abi-grid" id="abiGrid">
+        <div class="abi-item"><span>Initializing…</span></div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    const WASM_URL = "./retrokit_gb.wasm";
+    const SAMPLE_RATE = 44100;
+    const GB_FPS = 4194304 / (456 * 154);
+
+    // Libretro joypad button IDs (matching retrokit-libretro)
+    const KEY_BITS = {
+      z: 0, Z: 0,           // B
+      Shift: 2,             // Select
+      Enter: 3,             // Start
+      ArrowUp: 4,
+      ArrowDown: 5,
+      ArrowLeft: 6,
+      ArrowRight: 7,
+      x: 8, X: 8,           // A
+    };
+
+    const statusEl = document.getElementById("status");
+    const dropZone = document.getElementById("dropZone");
+    const canvas = document.getElementById("screen");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const imageData = ctx.createImageData(160, 144);
+    const rgba = imageData.data;
+    const abiGrid = document.getElementById("abiGrid");
+
+    const romInput = document.getElementById("romInput");
+    const modeSelect = document.getElementById("modeSelect");
+    const pauseBtn = document.getElementById("pauseBtn");
+    const resetBtn = document.getElementById("resetBtn");
+    const saveBtn = document.getElementById("saveBtn");
+    const loadBtn = document.getElementById("loadBtn");
+    const muteBtn = document.getElementById("muteBtn");
+
+    const decoder = new TextDecoder();
+    let wasm = null;
+    let memory = null;
+    let running = false;
+    let paused = false;
+    let muted = false;
+    let buttons = 0;
+    let hasSavedState = false;
+    let audioCtx = null;
+    let nextAudioTime = 0;
+    let lastTick = 0;
+    let accum = 0;
+    let frameCount = 0;
+    let fpsTimer = 0;
+
+    function setStatus(msg) {
+      statusEl.textContent = msg;
+    }
+
+    function refreshAbiPanel() {
+      if (!wasm) return;
+      const len = wasm.host_info_len();
+      const ptr = wasm.host_info_ptr();
+      const info = JSON.parse(decoder.decode(new Uint8Array(memory.buffer, ptr, len)));
+      const fmt = info.pixel_format === 1 ? "XRGB8888" : String(info.pixel_format);
+      const entries = [
+        ["API", `v${info.api_version}`],
+        ["Core", `${info.name} ${info.version}`],
+        ["Extensions", info.extensions],
+        ["Video", `${info.width}×${info.height} @ ${info.fps} Hz`],
+        ["Pixel fmt", fmt],
+        ["Audio", `${info.sample_rate} Hz stereo`],
+        ["Options v2", info.options_v2 ? "yes" : "no"],
+        ["Input desc", info.input_descriptors ? "yes" : "no"],
+        ["Memory maps", info.memory_maps],
+        ["WRAM / SRAM", `${info.wram_bytes} / ${info.sram_bytes} B`],
+        ["Achievements", info.achievements ? "yes" : "no"],
+        ["Env calls", info.env_calls],
+        ["Polls / Frames", `${info.polls} / ${info.frames}`],
+      ];
+      abiGrid.innerHTML = entries
+        .map(([k, v]) => `<div class="abi-item"><span>${k}:</span> ${v}</div>`)
+        .join("");
+    }
+
+    function ensureAudio() {
+      if (!audioCtx && !muted) {
+        audioCtx = new AudioContext({ sampleRate: SAMPLE_RATE });
+        nextAudioTime = audioCtx.currentTime + 0.05;
+      }
+      if (audioCtx && audioCtx.state === "suspended" && !muted) {
+        audioCtx.resume();
+      }
+    }
+
+    function queueAudio() {
+      if (muted || !audioCtx) return;
+      const frames = wasm.host_audio_frames();
+      if (frames === 0) return;
+      const ptr = wasm.host_audio_ptr();
+      const samples = new Int16Array(memory.buffer, ptr, frames * 2);
+      const buf = audioCtx.createBuffer(2, frames, SAMPLE_RATE);
+      const left = buf.getChannelData(0);
+      const right = buf.getChannelData(1);
+      for (let i = 0; i < frames; i++) {
+        left[i] = samples[i * 2] / 32768;
+        right[i] = samples[i * 2 + 1] / 32768;
+      }
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(audioCtx.destination);
+      const now = audioCtx.currentTime;
+      if (nextAudioTime < now || nextAudioTime > now + 0.25) {
+        nextAudioTime = now + 0.04;
+      }
+      src.start(nextAudioTime);
+      nextAudioTime += buf.duration;
+    }
+
+    function renderVideo() {
+      const ptr = wasm.host_video_ptr();
+      const pixels = new Uint32Array(memory.buffer, ptr, 160 * 144);
+      for (let i = 0, o = 0; i < pixels.length; i++, o += 4) {
+        const p = pixels[i];
+        rgba[o] = (p >>> 16) & 0xff;
+        rgba[o + 1] = (p >>> 8) & 0xff;
+        rgba[o + 2] = p & 0xff;
+        rgba[o + 3] = 0xff;
+      }
+      ctx.putImageData(imageData, 0, 0);
+    }
+
+    function stepFrame() {
+      wasm.host_run(buttons);
+      renderVideo();
+      queueAudio();
+      frameCount++;
+    }
+
+    function loop(now) {
+      if (!running) return;
+      requestAnimationFrame(loop);
+      if (paused) {
+        lastTick = now;
+        return;
+      }
+      const dt = Math.min((now - lastTick) / 1000, 0.1);
+      lastTick = now;
+      accum += dt;
+      const frameTime = 1 / GB_FPS;
+      while (accum >= frameTime) {
+        stepFrame();
+        accum -= frameTime;
+      }
+      fpsTimer += dt;
+      if (fpsTimer >= 1) {
+        setStatus(`Running · ${(frameCount / fpsTimer).toFixed(1)} FPS`);
+        refreshAbiPanel();
+        frameCount = 0;
+        fpsTimer = 0;
+      }
+    }
+
+    function loadRomBytes(bytes, name) {
+      if (!wasm) return;
+      ensureAudio();
+      wasm.host_set_dmg(Number(modeSelect.value));
+      const ptr = wasm.host_alloc(bytes.length);
+      new Uint8Array(memory.buffer, ptr, bytes.length).set(bytes);
+      const ok = wasm.host_load(ptr, bytes.length);
+      wasm.host_free(ptr, bytes.length);
+      if (!ok) {
+        setStatus(`Failed to load ${name} (invalid ROM header/checksum?)`);
+        return;
+      }
+      hasSavedState = false;
+      loadBtn.disabled = true;
+      pauseBtn.disabled = false;
+      resetBtn.disabled = false;
+      saveBtn.disabled = false;
+      paused = false;
+      pauseBtn.textContent = "Pause";
+      dropZone.classList.add("loaded");
+      setStatus(`Loaded ${name}`);
+      refreshAbiPanel();
+      if (!running) {
+        running = true;
+        lastTick = performance.now();
+        requestAnimationFrame(loop);
+      }
+    }
+
+    async function handleFile(file) {
+      if (!file) return;
+      const buf = new Uint8Array(await file.arrayBuffer());
+      loadRomBytes(buf, file.name);
+    }
+
+    romInput.addEventListener("change", (e) => handleFile(e.target.files[0]));
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      handleFile(e.dataTransfer.files[0]);
+    });
+
+    modeSelect.addEventListener("change", () => {
+      if (!wasm) return;
+      wasm.host_set_dmg(Number(modeSelect.value));
+      if (running) {
+        wasm.host_reset();
+        setStatus("Option updated (retrokit_gb_mode) & reset");
+        refreshAbiPanel();
+      }
+    });
+
+    pauseBtn.addEventListener("click", () => {
+      paused = !paused;
+      pauseBtn.textContent = paused ? "Resume" : "Pause";
+      setStatus(paused ? "Paused" : "Running");
+    });
+
+    resetBtn.addEventListener("click", () => {
+      if (!wasm) return;
+      wasm.host_reset();
+      setStatus("Reset via retro_reset()");
+    });
+
+    saveBtn.addEventListener("click", () => {
+      if (!wasm) return;
+      const len = wasm.host_save_state();
+      if (len > 0) {
+        hasSavedState = true;
+        loadBtn.disabled = false;
+        setStatus(`Saved via retro_serialize (${len} B buffer)`);
+      } else {
+        setStatus("Save state failed");
+      }
+    });
+
+    loadBtn.addEventListener("click", () => {
+      if (!wasm || !hasSavedState) return;
+      setStatus(wasm.host_load_state() ? "Restored via retro_unserialize" : "Load state failed");
+    });
+
+    muteBtn.addEventListener("click", () => {
+      muted = !muted;
+      muteBtn.textContent = muted ? "Audio: Off" : "Audio: On";
+      if (!muted) ensureAudio();
+    });
+
+    window.addEventListener("keydown", (e) => {
+      const bit = KEY_BITS[e.key];
+      if (bit !== undefined) {
+        e.preventDefault();
+        buttons |= (1 << bit);
+      }
+    });
+    window.addEventListener("keyup", (e) => {
+      const bit = KEY_BITS[e.key];
+      if (bit !== undefined) {
+        e.preventDefault();
+        buttons &= ~(1 << bit);
+      }
+    });
+
+    try {
+      const resp = await fetch(WASM_URL);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching ${WASM_URL}`);
+      const bytes = await resp.arrayBuffer();
+      const { instance } = await WebAssembly.instantiate(bytes, {});
+      wasm = instance.exports;
+      memory = wasm.memory;
+      refreshAbiPanel();
+      setStatus("Ready — load a .gb or .gbc ROM");
+    } catch (err) {
+      setStatus(`Error: ${err.message}`);
+      console.error(err);
+    }
+  </script>
+</body>
+</html>

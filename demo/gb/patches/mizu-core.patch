@@ -1,0 +1,168 @@
+diff --git a/mizu-core/Cargo.toml b/mizu-core/Cargo.toml
+index 649d794..4f50e6e 100644
+--- a/mizu-core/Cargo.toml
++++ b/mizu-core/Cargo.toml
+@@ -14,11 +14,13 @@ bitflags = "2.4"
+ fixed-vec-deque = "0.1"
+ byteorder = "1.3"
+ thiserror = "2.0"
+-zstd = "0.13"
+ 
+ sha2 = "0.10"
+ 
+ save_state = { version = "0.2.0", path = "../save_state" }
+ 
++[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
++zstd = "0.13"
++
+ [dev-dependencies]
+ crc = "3.0"
+diff --git a/mizu-core/src/cartridge.rs b/mizu-core/src/cartridge.rs
+index 17e1b1f..3bb4953 100644
+--- a/mizu-core/src/cartridge.rs
++++ b/mizu-core/src/cartridge.rs
+@@ -232,6 +232,23 @@ impl Cartridge {
+         let mut data = Vec::new();
+         file.read_to_end(&mut data)?;
+ 
++        Self::from_bytes_inner(data, file_path, sram_file_path, save_on_shutdown)
++    }
++
++    pub fn from_bytes(mut data: Vec<u8>) -> Result<Self, CartridgeError> {
++        let _ = &mut data;
++        let path = PathBuf::from("rom.gb").into_boxed_path();
++        let sram_path = PathBuf::from("rom.gb.sav").into_boxed_path();
++        Self::from_bytes_inner(data, path, sram_path, false)
++    }
++
++    fn from_bytes_inner(
++        mut data: Vec<u8>,
++        file_path: Box<Path>,
++        sram_file_path: Box<Path>,
++        save_on_shutdown: bool,
++    ) -> Result<Self, CartridgeError> {
++
+         let hash: [u8; 32] = Sha256::digest(&data).into();
+ 
+         if data.len() < 0x8000 || !data.len().is_multiple_of(0x4000) {
+@@ -348,7 +365,8 @@ impl Cartridge {
+ 
+         mapper.init((rom_size / 0x4000) as u16, ram_size);
+ 
+-        if cartridge_type.battery {
++        #[cfg(not(target_arch = "wasm32"))]
++        if cartridge_type.battery && save_on_shutdown {
+             match Self::load_sram_file(&sram_file_path, ram_size, mapper.save_battery_size()) {
+                 Ok((saved_ram, extra)) => {
+                     ram = saved_ram;
+@@ -433,6 +451,10 @@ impl Cartridge {
+     pub fn file_path(&self) -> &Path {
+         &self.file_path
+     }
++
++    pub fn sram_mut(&mut self) -> &mut [u8] {
++        &mut self.ram
++    }
+ }
+ 
+ impl Cartridge {
+diff --git a/mizu-core/src/lib.rs b/mizu-core/src/lib.rs
+index ebee563..6b9903a 100644
+--- a/mizu-core/src/lib.rs
++++ b/mizu-core/src/lib.rs
+@@ -156,6 +156,26 @@ impl GameBoy {
+         Ok(Self { bus, cpu })
+     }
+ 
++    /// Build a [`GameBoy`] instance directly from ROM bytes (no boot ROM, no disk SRAM).
++    pub fn from_bytes(rom: Vec<u8>, config: GameBoyConfig) -> Result<Self, CartridgeError> {
++        let cartridge = Cartridge::from_bytes(rom)?;
++        let is_cartridge_color = cartridge.is_cartridge_color();
++        Ok(Self {
++            bus: Bus::new_without_boot_rom(cartridge, config),
++            cpu: Cpu::new_without_boot_rom(config, is_cartridge_color),
++        })
++    }
++
++    /// Mutable view of internal work RAM (32 KiB backing buffer; DMG uses the first 8 KiB).
++    pub fn wram_mut(&mut self) -> &mut [u8] {
++        self.bus.wram_mut()
++    }
++
++    /// Mutable view of cartridge SRAM (may be empty if cartridge has no RAM).
++    pub fn sram_mut(&mut self) -> &mut [u8] {
++        self.bus.sram_mut()
++    }
++
+     /// Clocks the Gameboy clock for the duration of one PPU frame.
+     ///
+     /// This is good for timing emulation, you can call this function once
+@@ -220,16 +240,26 @@ impl GameBoy {
+     /// Saves the whole current state of the emulator.
+     pub fn save_state<W: Write>(&self, mut writer: W) -> Result<(), SaveError> {
+         SAVE_STATE_MAGIC.save(&mut writer)?;
+-        SAVE_STATE_VERSION.save(&mut writer)?;
++        #[cfg(not(target_arch = "wasm32"))]
++        let version: usize = SAVE_STATE_VERSION;
++        #[cfg(target_arch = "wasm32")]
++        let version: usize = 1;
++        version.save(&mut writer)?;
+         let cartridge_hash: &[u8; 32] = self.bus.cartridge().hash();
+         cartridge_hash.save(&mut writer)?;
+ 
+-        let mut writer = zstd::Encoder::new(&mut writer, SAVE_STATE_ZSTD_COMPRESSION_LEVEL)?;
+-
+-        self.cpu.save(&mut writer)?;
+-        self.bus.save(&mut writer)?;
+-
+-        let _writer = writer.finish()?;
++        #[cfg(not(target_arch = "wasm32"))]
++        {
++            let mut writer = zstd::Encoder::new(&mut writer, SAVE_STATE_ZSTD_COMPRESSION_LEVEL)?;
++            self.cpu.save(&mut writer)?;
++            self.bus.save(&mut writer)?;
++            let _writer = writer.finish()?;
++        }
++        #[cfg(target_arch = "wasm32")]
++        {
++            self.cpu.save(&mut writer)?;
++            self.bus.save(&mut writer)?;
++        }
+ 
+         Ok(())
+     }
+@@ -278,7 +308,14 @@ impl GameBoy {
+                 } else if version != SAVE_STATE_VERSION {
+                     return Err(SaveError::UnmatchedSaveErrorVersion(version));
+                 } else {
+-                    second_stage_reader = Box::new(zstd::Decoder::new(&mut reader)?);
++                    #[cfg(not(target_arch = "wasm32"))]
++                    {
++                        second_stage_reader = Box::new(zstd::Decoder::new(&mut reader)?);
++                    }
++                    #[cfg(target_arch = "wasm32")]
++                    {
++                        return Err(SaveError::UnmatchedSaveErrorVersion(version));
++                    }
+                 }
+ 
+                 self.cpu.load(&mut second_stage_reader)?;
+diff --git a/mizu-core/src/memory.rs b/mizu-core/src/memory.rs
+index fd31496..f14e5df 100644
+--- a/mizu-core/src/memory.rs
++++ b/mizu-core/src/memory.rs
+@@ -338,6 +338,14 @@ impl Bus {
+         self.serial_device = None;
+     }
+ 
++    pub fn wram_mut(&mut self) -> &mut [u8] {
++        &mut self.wram.data
++    }
++
++    pub fn sram_mut(&mut self) -> &mut [u8] {
++        self.cartridge.sram_mut()
++    }
++
+     pub fn elapsed_ppu_cycles(&mut self) -> u32 {
+         std::mem::replace(&mut self.elapsed_ppu_cycles, 0)
+     }
