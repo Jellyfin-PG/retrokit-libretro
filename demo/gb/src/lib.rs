@@ -826,6 +826,11 @@ mod wasm_host {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn host_state_ptr() -> *const u8 {
+        HOST.with(|h| h.borrow().state_buf.as_ptr())
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn host_load_state() -> u32 {
         HOST.with(|h| {
             let st = h.borrow();
@@ -834,6 +839,16 @@ mod wasm_host {
             }
             u32::from(unsafe { retro_unserialize(st.state_buf.as_ptr().cast(), st.state_buf.len()) })
         })
+    }
+
+    /// # Safety
+    /// `ptr` must point to `len` readable bytes of a serialized save state.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn host_load_state_from(ptr: *const u8, len: usize) -> u32 {
+        if ptr.is_null() || len == 0 {
+            return 0;
+        }
+        u32::from(unsafe { retro_unserialize(ptr.cast(), len) })
     }
 
     #[unsafe(no_mangle)]

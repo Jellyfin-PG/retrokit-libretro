@@ -221,6 +221,7 @@
     let speed = 1;
     let ffHold = false;
     let buttons = 0;
+    let currentRomKey = null;
     let hasSavedState = false;
     let audioCtx = null;
     let nextAudioTime = 0;
@@ -231,6 +232,47 @@
 
     function setStatus(msg) {
       statusEl.textContent = msg;
+    }
+
+    // Persistent save-state storage via IndexedDB, keyed by ROM SHA-256.
+    const DB_NAME = "retrokit-gb-demo";
+    const STORE_NAME = "states";
+
+    function openDb() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => req.result.createObjectStore(STORE_NAME);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function dbPut(key, value) {
+      const db = await openDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        tx.objectStore(STORE_NAME).put(value, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function dbGet(key) {
+      const db = await openDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readonly");
+        const req = tx.objectStore(STORE_NAME).get(key);
+        req.onsuccess = () => resolve(req.result ?? null);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function hashRom(bytes) {
+      if (crypto.subtle) {
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      }
+      return `len:${bytes.length}`;
     }
 
     function refreshAbiPanel() {
@@ -348,7 +390,7 @@
       }
     }
 
-    function loadRomBytes(bytes, name) {
+    async function loadRomBytes(bytes, name) {
       if (!wasm) return;
       ensureAudio();
       wasm.host_set_dmg(Number(modeSelect.value));
@@ -360,15 +402,17 @@
         setStatus(`Failed to load ${name} (invalid ROM header/checksum?)`);
         return;
       }
-      hasSavedState = false;
-      loadBtn.disabled = true;
+      currentRomKey = await hashRom(bytes);
+      const existing = await dbGet(currentRomKey).catch(() => null);
+      hasSavedState = existing !== null;
+      loadBtn.disabled = !hasSavedState;
       pauseBtn.disabled = false;
       resetBtn.disabled = false;
       saveBtn.disabled = false;
       paused = false;
       pauseBtn.textContent = "Pause";
       dropZone.classList.add("loaded");
-      setStatus(`Loaded ${name}`);
+      setStatus(hasSavedState ? `Loaded ${name} (saved state found)` : `Loaded ${name}`);
       refreshAbiPanel();
       if (!running) {
         running = true;
@@ -424,21 +468,49 @@
       setStatus("Reset via retro_reset()");
     });
 
-    saveBtn.addEventListener("click", () => {
+    saveBtn.addEventListener("click", async () => {
       if (!wasm) return;
       const len = wasm.host_save_state();
       if (len > 0) {
+        const ptr = wasm.host_state_ptr();
+        const raw = new Uint8Array(memory.buffer, ptr, len);
+        // Copy out only the length-prefixed payload (saves space in IndexedDB).
+        let storeLen = len;
+        if (len >= 4) {
+          const payloadLen = new DataView(memory.buffer, ptr, 4).getUint32(0, true);
+          if (4 + payloadLen <= len) storeLen = 4 + payloadLen;
+        }
+        const copy = raw.slice(0, storeLen);
         hasSavedState = true;
         loadBtn.disabled = false;
-        setStatus(`Saved via retro_serialize (${len} B buffer)`);
+        try {
+          if (currentRomKey) await dbPut(currentRomKey, copy);
+          setStatus(`Saved via retro_serialize (${copy.length} B, persisted)`);
+        } catch (err) {
+          setStatus(`Saved in memory (${copy.length} B; IndexedDB failed)`);
+          console.error(err);
+        }
       } else {
         setStatus("Save state failed");
       }
     });
 
-    loadBtn.addEventListener("click", () => {
+    loadBtn.addEventListener("click", async () => {
       if (!wasm || !hasSavedState) return;
-      setStatus(wasm.host_load_state() ? "Restored via retro_unserialize" : "Load state failed");
+      let ok = false;
+      if (currentRomKey) {
+        const stored = await dbGet(currentRomKey).catch(() => null);
+        if (stored && stored.length > 0) {
+          const ptr = wasm.host_alloc(stored.length);
+          new Uint8Array(memory.buffer, ptr, stored.length).set(stored);
+          ok = Boolean(wasm.host_load_state_from(ptr, stored.length));
+          wasm.host_free(ptr, stored.length);
+        }
+      }
+      if (!ok) {
+        ok = Boolean(wasm.host_load_state());
+      }
+      setStatus(ok ? "Restored via retro_unserialize" : "Load state failed");
     });
 
     muteBtn.addEventListener("click", () => {
