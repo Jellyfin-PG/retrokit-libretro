@@ -151,6 +151,13 @@
         <option value="1" selected>DMG</option>
         <option value="0">CGB</option>
       </select>
+      <select id="speedSelect" title="Emulation speed (slow-mo / fast-forward)">
+        <option value="0.25">0.25×</option>
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+      </select>
       <button id="pauseBtn" disabled>Pause</button>
       <button id="resetBtn" disabled>Reset</button>
       <button id="saveBtn" disabled>Save State</button>
@@ -160,7 +167,7 @@
 
     <div class="keys">
       Controls: <kbd>Arrows</kbd> D-Pad · <kbd>Z</kbd> B · <kbd>X</kbd> A ·
-      <kbd>Enter</kbd> Start · <kbd>Shift</kbd> Select
+      <kbd>Enter</kbd> Start · <kbd>Shift</kbd> Select · Hold <kbd>Space</kbd> Fast-forward
     </div>
 
     <section class="abi-panel">
@@ -198,6 +205,7 @@
 
     const romInput = document.getElementById("romInput");
     const modeSelect = document.getElementById("modeSelect");
+    const speedSelect = document.getElementById("speedSelect");
     const pauseBtn = document.getElementById("pauseBtn");
     const resetBtn = document.getElementById("resetBtn");
     const saveBtn = document.getElementById("saveBtn");
@@ -210,6 +218,8 @@
     let running = false;
     let paused = false;
     let muted = false;
+    let speed = 1;
+    let ffHold = false;
     let buttons = 0;
     let hasSavedState = false;
     let audioCtx = null;
@@ -259,8 +269,13 @@
       }
     }
 
+    function effectiveSpeed() {
+      return ffHold ? 4 : speed;
+    }
+
     function queueAudio() {
-      if (muted || !audioCtx) return;
+      const spd = effectiveSpeed();
+      if (muted || !audioCtx || spd > 1) return;
       const frames = wasm.host_audio_frames();
       if (frames === 0) return;
       const ptr = wasm.host_audio_ptr();
@@ -274,13 +289,14 @@
       }
       const src = audioCtx.createBufferSource();
       src.buffer = buf;
+      src.playbackRate.value = spd;
       src.connect(audioCtx.destination);
       const now = audioCtx.currentTime;
-      if (nextAudioTime < now || nextAudioTime > now + 0.25) {
+      if (nextAudioTime < now || nextAudioTime > now + 0.35) {
         nextAudioTime = now + 0.04;
       }
       src.start(nextAudioTime);
-      nextAudioTime += buf.duration;
+      nextAudioTime += buf.duration / spd;
     }
 
     function renderVideo() {
@@ -312,15 +328,20 @@
       }
       const dt = Math.min((now - lastTick) / 1000, 0.1);
       lastTick = now;
-      accum += dt;
+      const spd = effectiveSpeed();
+      accum += dt * spd;
       const frameTime = 1 / GB_FPS;
-      while (accum >= frameTime) {
+      let steps = 0;
+      while (accum >= frameTime && steps < 8) {
         stepFrame();
         accum -= frameTime;
+        steps++;
       }
+      if (steps === 8) accum = 0;
       fpsTimer += dt;
       if (fpsTimer >= 1) {
-        setStatus(`Running · ${(frameCount / fpsTimer).toFixed(1)} FPS`);
+        const tag = spd === 1 ? "" : ` (${spd}×)`;
+        setStatus(`Running${tag} · ${(frameCount / fpsTimer).toFixed(1)} FPS`);
         refreshAbiPanel();
         frameCount = 0;
         fpsTimer = 0;
@@ -384,6 +405,13 @@
       }
     });
 
+    speedSelect.addEventListener("change", () => {
+      speed = Number(speedSelect.value);
+      accum = 0;
+      if (audioCtx) nextAudioTime = audioCtx.currentTime + 0.04;
+      if (running && !paused) setStatus(`Speed set to ${speed}×`);
+    });
+
     pauseBtn.addEventListener("click", () => {
       paused = !paused;
       pauseBtn.textContent = paused ? "Resume" : "Pause";
@@ -420,6 +448,11 @@
     });
 
     window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") {
+        e.preventDefault();
+        ffHold = true;
+        return;
+      }
       const bit = KEY_BITS[e.key];
       if (bit !== undefined) {
         e.preventDefault();
@@ -427,6 +460,12 @@
       }
     });
     window.addEventListener("keyup", (e) => {
+      if (e.code === "Space") {
+        e.preventDefault();
+        ffHold = false;
+        if (audioCtx) nextAudioTime = audioCtx.currentTime + 0.04;
+        return;
+      }
       const bit = KEY_BITS[e.key];
       if (bit !== undefined) {
         e.preventDefault();
